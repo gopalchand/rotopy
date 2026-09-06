@@ -81,7 +81,7 @@ def log_message(level, message):
         if VERBOSE_MODE is True:
             print("DEBUG: " + message)
     elif level is MESSAGE_WARN:
-        print("Warning: " +  message)
+        print("Warning: " + message)
     elif level is MESSAGE_INFO:
         print(message)
     elif level is MESSAGE_ERROR:
@@ -117,10 +117,10 @@ def sd_extract_parameters(sd_parameters_text):
         "Denoising strength": "Denoising strength"
     }
     for sd_line in sd_parameters_text.split(','):
-        for sd_key in sd_key_mapping:
+        for sd_key, sd_target_key in sd_key_mapping.items():
             if sd_key in sd_line:
                 sd_value = sd_line.split(':')[1].strip()
-                sd_extracted_parameters[sd_key_mapping[sd_key]] = sd_value
+                sd_extracted_parameters[sd_target_key] = sd_value
     return sd_extracted_parameters
 
 def pb_show(pb_count, pb_total, pb_suffix):
@@ -163,7 +163,7 @@ def main():
             log_message(MESSAGE_DEBUG, f"Movie file extension = {movie_file_extension}")
             if movie_file_extension == "":
                 log_message(MESSAGE_ERROR, f"invalid file extension for movie file:'{movie_file_extension}' \
-    does not exist")
+does not exist")
                 sys.exit(ERR_INVALID_MOVIE_EXT)  # Use a non-zero exit code to indicate an error
             else:
                 if str.lower(movie_file_extension) in supported_movie_extensions:
@@ -226,7 +226,6 @@ Are you sure you want to continue with current directory [Y/n]?")
             for filename in os.listdir(input_directory_path):
                 if filename.endswith(DEFAULT_PNG_EXTENSION):
                     file_path = os.path.join(input_directory_path, filename)
-
                     # tags to be extracted
                     tags = ["-SourceFile", "-Datemodify", "-FileModifyDate", "-Parameters"]
                     png_tags = get_png_exif_tags(file_path, tags)
@@ -267,7 +266,7 @@ Are you sure you want to continue with current directory [Y/n]?")
 
                             if os.path.isfile(os.path.join(input_directory_path, new_filename)) is True:
                                 log_message(MESSAGE_ERROR, f"Two files have the same modify dates:{modify_date} \
-- perhaps --rename has already been used resulting in new modify dates - exiting")
+    - perhaps --rename has already been used resulting in new modify dates - exiting")
                                 sys.exit(ERR_RENAME_DUPLICATE)  # Use a non-zero exit code to indicate an error
                             else:
 
@@ -300,7 +299,7 @@ f"backup file {os.path.join(input_directory_path, filename)} created")
                                 # rename PNG file
                                 os.rename(os.path.join(input_directory_path, filename), \
 os.path.join(input_directory_path, new_filename))
-                            log_message(MESSAGE_DEBUG, \
+                                log_message(MESSAGE_DEBUG, \
 f"file {os.path.join(input_directory_path, filename)} \
 renamed to {os.path.join(input_directory_path, new_filename)}")
                         else:
@@ -339,7 +338,7 @@ f"file {filename} does not have a Parameters EXIF Tag \
         png_file_count = len(glob.glob1(input_directory_path,"*.png"))
         if png_file_count == 0:
             log_message(MESSAGE_ERROR, "No PNG files found (conversion may be required)\
-- exiting program")
+ - exiting program")
             sys.exit(ERR_NO_PNG_TO_CONVERT)  # Use a non-zero exit code to indicate an error
 
         log_message(MESSAGE_INFO, f"\nStarting PNG conversion to JPEG of {png_file_count} files")
@@ -384,7 +383,7 @@ color = (255,255,255), thickness = 1, bottomLeftOrigin=False)
                     else:
                         log_message(MESSAGE_ERROR, f"Error: JSON file {json_file} not found. \
 Perhaps --skipjson has been used without JSON file creation - exiting program")
-                        sys.exit(ERR_NO_JSON_FOR_ANNOTATE)  \
+                        sys.exit(ERR_NO_JSON_FOR_ANNOTATE) \
                             # Use a non-zero exit code to indicate an error
 
                 jpeg_file =os.path.splitext(png_file)[0] + "." + DEFAULT_JPEG_EXTENSION
@@ -457,7 +456,7 @@ for non-default frame rates")
             log_message(MESSAGE_INFO, f"Output file {output_movie_file} successfully created")
         except subprocess.CalledProcessError as e:
             log_message(MESSAGE_WARN, f"ffmpeg returned a non-zero exit status: {e.returncode} \
-    - consider using --verbose")
+- consider using --verbose")
 
         #tidy up
         if KEEPJSON_MODE is False:
