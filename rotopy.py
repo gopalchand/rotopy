@@ -117,10 +117,10 @@ def sd_extract_parameters(sd_parameters_text):
         "Denoising strength": "Denoising strength"
     }
     for sd_line in sd_parameters_text.split(','):
-        for sd_key in sd_key_mapping:
+        for sd_key, sd_json_key in sd_key_mapping.items():
             if sd_key in sd_line:
                 sd_value = sd_line.split(':')[1].strip()
-                sd_extracted_parameters[sd_key_mapping[sd_key]] = sd_value
+                sd_extracted_parameters[sd_json_key] = sd_value
     return sd_extracted_parameters
 
 def pb_show(pb_count, pb_total, pb_suffix):
