@@ -71,17 +71,21 @@ def log_message(level, message):
     """
     log_message(level, message)
     Display messages as follows:
-    level = MESSAGE_ERROR: Error - always displayed
-    level = MESSAGE_INFO: Information - always displayed
-    level = MESSAGE_WARN: Warning - always displayed
-    level = MESSAGE_DEBUG: Debug - displayed only if verbose_mode is True
+    level = MESSAGE_ERROR: Error - always displayed on stderr
+    level = MESSAGE_INFO: Information - always displayed on stdout
+    level = MESSAGE_WARN: Warning - always displayed on stderr
+    level = MESSAGE_DEBUG: Debug - displayed on stderr only if verbose_mode is True
+
+    Informational output (and the progress bar) goes to stdout so it can be
+    redirected to a file; diagnostics (warnings, errors and debug) go to stderr
+    so they are kept separate from the progress bar and normal output.
     """
 
     if level is MESSAGE_DEBUG:
         if VERBOSE_MODE is True:
-            print("DEBUG: " + message)
+            print("DEBUG: " + message, file=sys.stderr)
     elif level is MESSAGE_WARN:
-        print("Warning: " +  message)
+        print("Warning: " +  message, file=sys.stderr)
     elif level is MESSAGE_INFO:
         print(message)
     elif level is MESSAGE_ERROR:

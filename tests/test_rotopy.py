@@ -44,5 +44,44 @@ class SdExtractParametersTests(unittest.TestCase):
         self.assertEqual(rotopy.sd_extract_parameters("nothing relevant here"), {})
 
 
+class LogMessageTests(unittest.TestCase):
+    """Tests for log_message(): informational output on stdout, diagnostics on stderr."""
+
+    def log(self, level, message, verbose=False):
+        """Call log_message() and return (stdout, stderr) text it produced."""
+        original_verbose = rotopy.VERBOSE_MODE
+        rotopy.VERBOSE_MODE = verbose
+        try:
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                rotopy.log_message(level, message)
+            return stdout.getvalue(), stderr.getvalue()
+        finally:
+            rotopy.VERBOSE_MODE = original_verbose
+
+    def test_info_goes_to_stdout(self):
+        stdout, stderr = self.log(rotopy.MESSAGE_INFO, "hello")
+        self.assertEqual(stdout, "hello\n")
+        self.assertEqual(stderr, "")
+
+    def test_error_goes_to_stderr(self):
+        stdout, stderr = self.log(rotopy.MESSAGE_ERROR, "boom")
+        self.assertEqual(stdout, "")
+        self.assertEqual(stderr, "Error: boom\n")
+
+    def test_warning_goes_to_stderr(self):
+        stdout, stderr = self.log(rotopy.MESSAGE_WARN, "careful")
+        self.assertEqual(stdout, "")
+        self.assertEqual(stderr, "Warning: careful\n")
+
+    def test_debug_goes_to_stderr_only_when_verbose(self):
+        stdout, stderr = self.log(rotopy.MESSAGE_DEBUG, "detail", verbose=False)
+        self.assertEqual((stdout, stderr), ("", ""))
+
+        stdout, stderr = self.log(rotopy.MESSAGE_DEBUG, "detail", verbose=True)
+        self.assertEqual(stdout, "")
+        self.assertEqual(stderr, "DEBUG: detail\n")
+
+
 if __name__ == '__main__':
     unittest.main()
