@@ -83,5 +83,41 @@ class LogMessageTests(unittest.TestCase):
         self.assertEqual(stderr, "DEBUG: detail\n")
 
 
+class BackupFileTests(unittest.TestCase):
+    """Tests for create_backup_directory() and backup_file()."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.input_dir = self.temp_dir.name
+        with open(os.path.join(self.input_dir, "a.png"), "w", encoding="utf-8") as f:
+            f.write("original")
+
+    def read(self, *parts):
+        with open(os.path.join(*parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_backup_copies_file_into_bak_subdirectory(self):
+        self.assertTrue(rotopy.backup_file(self.input_dir, "a.png"))
+        self.assertEqual(self.read(self.input_dir, "bak", "a.png"), "original")
+
+    def test_backup_directory_is_only_created_once(self):
+        first = rotopy.create_backup_directory(self.input_dir)
+        second = rotopy.create_backup_directory(self.input_dir)  # already exists, not an error
+        self.assertEqual(first, second)
+        self.assertTrue(os.path.isdir(first))
+
+    def test_existing_backup_is_not_overwritten(self):
+        rotopy.backup_file(self.input_dir, "a.png")
+        with open(os.path.join(self.input_dir, "a.png"), "w", encoding="utf-8") as f:
+            f.write("changed later")
+
+        created = rotopy.backup_file(self.input_dir, "a.png")
+
+        self.assertFalse(created)
+        self.assertEqual(self.read(self.input_dir, "bak", "a.png"), "original")
+        self.assertEqual(self.read(self.input_dir, "a.png"), "changed later")
+
+
 if __name__ == '__main__':
     unittest.main()

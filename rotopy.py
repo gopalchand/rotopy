@@ -15,7 +15,6 @@ import subprocess
 import json
 import os
 import shutil
-import errno
 import sys
 import argparse
 import traceback
@@ -66,6 +65,7 @@ MOVIE_FILE = ""
 FRAMERATE_VAL = 0
 OVERWRITE_MOVIE_MODE = False
 SKIPMOVIE_MODE =False
+NO_BACKUP_MODE = False
 
 def log_message(level, message):
     """
@@ -105,6 +105,36 @@ def get_png_exif_tags(exif_file_path, exif_tags):
 
     exif_data_json = exif_data.decode('utf-8')
     return json.loads(exif_data_json)[0]
+
+def create_backup_directory(input_directory_path):
+    """
+    create_backup_directory(input_directory_path)
+    Create the backup directory inside input_directory_path unless it already exists.
+    Return the path of the backup directory.
+    """
+    backup_directory_path = os.path.join(input_directory_path, DEFAULT_BACKUP_DIR)
+    try:
+        os.mkdir(backup_directory_path)
+        log_message(MESSAGE_DEBUG, f"backup directory {backup_directory_path} created")
+    except FileExistsError:
+        log_message(MESSAGE_DEBUG, f"backup directory {backup_directory_path} exists (not an error)")
+    return backup_directory_path
+
+def backup_file(input_directory_path, filename):
+    """
+    backup_file(input_directory_path, filename)
+    Copy filename from input_directory_path into the backup directory (created if necessary).
+    An existing backup with the same name is never overwritten; a warning is displayed instead.
+    Return True if a new backup was created, False if an existing backup was kept.
+    """
+    backup_directory_path = create_backup_directory(input_directory_path)
+    backup_path = os.path.join(backup_directory_path, filename)
+    if os.path.exists(backup_path):
+        log_message(MESSAGE_WARN, f"backup file {backup_path} already exists - existing backup kept, " f"{filename} not backed up")
+        return False
+    shutil.copy(os.path.join(input_directory_path, filename), backup_path)
+    log_message(MESSAGE_DEBUG, f"backup file {backup_path} created")
+    return True
 
 def sd_extract_parameters(sd_parameters_text):
     """
@@ -191,6 +221,7 @@ def main():
         log_message(MESSAGE_DEBUG, f"frame rate = {FRAMERATE_VAL}")
         log_message(MESSAGE_DEBUG, f"overwritemovie_mode = {OVERWRITE_MOVIE_MODE}")
         log_message(MESSAGE_DEBUG, f"skip Movie = {SKIPMOVIE_MODE}")
+        log_message(MESSAGE_DEBUG, f"no backup = {NO_BACKUP_MODE}")
 
         # Path to the Input Pictures directory
         if INPUT_DIR is None:
@@ -224,6 +255,8 @@ Are you sure you want to continue with current directory [Y/n]?")
             log_message(MESSAGE_INFO, f"Creating JSON files from {png_file_count} PNG files")
             if RENAME_MODE is True:
                 log_message(MESSAGE_INFO, "Also renaming PNG files using modified date")
+                if NO_BACKUP_MODE is True:
+                    log_message(MESSAGE_INFO, "Original files will not be backed up (--no-backup)")
 
             json_create_count = 0
             # Iterate through all files in the directory
@@ -275,31 +308,9 @@ Are you sure you want to continue with current directory [Y/n]?")
                                 sys.exit(ERR_RENAME_DUPLICATE)  # Use a non-zero exit code to indicate an error
                             else:
 
-                                # delete existing backup
-                                # create the backup directory if necessary
-                                backup_directory_path = os.path.join(input_directory_path, DEFAULT_BACKUP_DIR)
-                                try:
-                                    os.mkdir(backup_directory_path)
-                                except OSError:
-                                    if OSError.errno == errno.EEXIST:
-                                        raise
-                                    else:
-                                        log_message(MESSAGE_DEBUG, \
-f"backup file {backup_directory_path} exists (not an error)")
-
-                                try:
-                                    os.remove(os.path.join(backup_directory_path, filename))
-                                    log_message(MESSAGE_DEBUG, \
-f"existing backup file {os.path.join(backup_directory_path, filename)} successfully deleted")
-                                except OSError:
-                                    log_message(MESSAGE_DEBUG, \
-f"backup file {os.path.join(backup_directory_path, filename)} \
-not found (not an error)")
-                                # save the backup
-                                shutil.copy(os.path.join(input_directory_path, filename), \
-os.path.join(backup_directory_path, filename))
-                                log_message(MESSAGE_DEBUG, \
-f"backup file {os.path.join(input_directory_path, filename)} created")
+                                # save a copy of the original file in the backup directory unless --no-backup was used
+                                if NO_BACKUP_MODE is False:
+                                    backup_file(input_directory_path, filename)
 
                                 # rename PNG file
                                 os.rename(os.path.join(input_directory_path, filename), \
@@ -485,6 +496,7 @@ if __name__ == '__main__':
     parser.add_argument('--input_dir', type=str, help='Directory to convert [Current Directory]')
     parser.add_argument('--output_dir', type=str, help='Directory to convert [Input Directory]')
     parser.add_argument('--rename', action='store_true', help='Rename files based upon EXIF tag')
+    parser.add_argument('--no-backup', action='store_true', help='Do not copy files to the bak subdirectory before renaming')
     parser.add_argument('--skipjson', action='store_true', help='Skip JSON file creation')
     parser.add_argument('--keepjson', action='store_true', help='Do not remove json files after use')
     parser.add_argument('--annotate', action='store_true', help='Annotate top of JPEG files with key parameters')
@@ -507,5 +519,6 @@ if __name__ == '__main__':
     FRAMERATE_VAL = args.framerate
     OVERWRITE_MOVIE_MODE = args.overwritemovie
     SKIPMOVIE_MODE = args.skipmovie
+    NO_BACKUP_MODE = args.no_backup
 
     main()
