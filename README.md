@@ -49,7 +49,7 @@ For more detailed information including changing the frame rate, please see the 
 
 ## Usage
 
-`usage: rotopy.py [-h] [--verbose] [--input_dir DIRECTORY] [--ouput_dir DIRECTORY] [--inputdir [--rename] [--skipjson] [--keepjson] [--annotate]
+`usage: rotopy.py [-h] [--verbose] [--input_dir DIRECTORY] [--ouput_dir DIRECTORY] [--inputdir [--rename] [--no-backup] [--skipjson] [--keepjson] [--annotate]
                  [--moviefile MOVIEFILE] [--framerate FRAMERATE] [--overwritemovie] [--skipmovie]`
 
 Convert a directory of PNG files into a video by converting them into JPEG (.JPG extensioN) with annotation if required.
@@ -92,6 +92,12 @@ Existing PNG files are backed-up in the subdirectory bak.
 This is sometimes necessary because each file has the format <counter>-<seed>.png where <counter> is a 5 digit number that resets every day.
 ```
 rotopy --rename
+```
+
+Rename the PNG files using the modify date **without** keeping a copy of the original files in the bak subdirectory.
+Use this when the backup copies are not wanted (e.g. to save disk space). Without this option an existing file in the bak subdirectory is never overwritten; a warning is displayed instead.
+```
+rotopy --rename --no-backup
 ```
 
 Create and output.mkv file containing all the PNG images concatenated in filename order with annotation.

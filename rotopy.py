@@ -15,7 +15,6 @@ import subprocess
 import json
 import os
 import shutil
-import errno
 import sys
 import argparse
 import traceback
@@ -66,22 +65,27 @@ MOVIE_FILE = ""
 FRAMERATE_VAL = 0
 OVERWRITE_MOVIE_MODE = False
 SKIPMOVIE_MODE =False
+NO_BACKUP_MODE = False
 
 def log_message(level, message):
     """
     log_message(level, message)
     Display messages as follows:
-    level = MESSAGE_ERROR: Error - always displayed
-    level = MESSAGE_INFO: Information - always displayed
-    level = MESSAGE_WARN: Warning - always displayed
-    level = MESSAGE_DEBUG: Debug - displayed only if verbose_mode is True
+    level = MESSAGE_ERROR: Error - always displayed on stderr
+    level = MESSAGE_INFO: Information - always displayed on stdout
+    level = MESSAGE_WARN: Warning - always displayed on stderr
+    level = MESSAGE_DEBUG: Debug - displayed on stderr only if verbose_mode is True
+
+    Informational output (and the progress bar) goes to stdout so it can be
+    redirected to a file; diagnostics (warnings, errors and debug) go to stderr
+    so they are kept separate from the progress bar and normal output.
     """
 
     if level is MESSAGE_DEBUG:
         if VERBOSE_MODE is True:
-            print("DEBUG: " + message)
+            print("DEBUG: " + message, file=sys.stderr)
     elif level is MESSAGE_WARN:
-        print("Warning: " +  message)
+        print("Warning: " +  message, file=sys.stderr)
     elif level is MESSAGE_INFO:
         print(message)
     elif level is MESSAGE_ERROR:
@@ -102,6 +106,36 @@ def get_png_exif_tags(exif_file_path, exif_tags):
     exif_data_json = exif_data.decode('utf-8')
     return json.loads(exif_data_json)[0]
 
+def create_backup_directory(input_directory_path):
+    """
+    create_backup_directory(input_directory_path)
+    Create the backup directory inside input_directory_path unless it already exists.
+    Return the path of the backup directory.
+    """
+    backup_directory_path = os.path.join(input_directory_path, DEFAULT_BACKUP_DIR)
+    try:
+        os.mkdir(backup_directory_path)
+        log_message(MESSAGE_DEBUG, f"backup directory {backup_directory_path} created")
+    except FileExistsError:
+        log_message(MESSAGE_DEBUG, f"backup directory {backup_directory_path} exists (not an error)")
+    return backup_directory_path
+
+def backup_file(input_directory_path, filename):
+    """
+    backup_file(input_directory_path, filename)
+    Copy filename from input_directory_path into the backup directory (created if necessary).
+    An existing backup with the same name is never overwritten; a warning is displayed instead.
+    Return True if a new backup was created, False if an existing backup was kept.
+    """
+    backup_directory_path = create_backup_directory(input_directory_path)
+    backup_path = os.path.join(backup_directory_path, filename)
+    if os.path.exists(backup_path):
+        log_message(MESSAGE_WARN, f"backup file {backup_path} already exists - existing backup kept, " f"{filename} not backed up")
+        return False
+    shutil.copy(os.path.join(input_directory_path, filename), backup_path)
+    log_message(MESSAGE_DEBUG, f"backup file {backup_path} created")
+    return True
+
 def sd_extract_parameters(sd_parameters_text):
     """
     sd_extract_parameters(sd_parameters_text)
@@ -117,11 +151,29 @@ def sd_extract_parameters(sd_parameters_text):
         "Denoising strength": "Denoising strength"
     }
     for sd_line in sd_parameters_text.split(','):
-        for sd_key in sd_key_mapping:
+        for sd_key, sd_json_key in sd_key_mapping.items():
             if sd_key in sd_line:
                 sd_value = sd_line.split(':')[1].strip()
-                sd_extracted_parameters[sd_key_mapping[sd_key]] = sd_value
+                sd_extracted_parameters[sd_json_key] = sd_value
     return sd_extracted_parameters
+
+def get_annotation_text(json_data, png_filename):
+    """
+    get_annotation_text(json_data, png_filename)
+    Return the text to draw at the top of a JPEG image from the JSON data read for the PNG file.
+    The SourceFile tag (the name of the original PNG file before it was renamed) is used when it
+    is stored in the JSON data; png_filename is used for JSON files created before the tag was stored.
+    Return an empty string if the JSON data has no Stable Diffusion parameters.
+    """
+    if not isinstance(json_data, dict) or 'Steps' not in json_data:
+        return ""
+    source_file = json_data.get('SourceFile', png_filename)
+    return f"{source_file} | Steps {json_data['Steps']} | \
+CFG {json_data['CFG scale']} | Seed {json_data['Model']} | \
+Sampler {json_data['Sampler']} | Seed {json_data['Seed']}"
+
+# TODO - cope with missing JSON data
+# Denoise {json_data['Denoising strength']} |"
 
 def pb_show(pb_count, pb_total, pb_suffix):
     """
@@ -187,6 +239,7 @@ def main():
         log_message(MESSAGE_DEBUG, f"frame rate = {FRAMERATE_VAL}")
         log_message(MESSAGE_DEBUG, f"overwritemovie_mode = {OVERWRITE_MOVIE_MODE}")
         log_message(MESSAGE_DEBUG, f"skip Movie = {SKIPMOVIE_MODE}")
+        log_message(MESSAGE_DEBUG, f"no backup = {NO_BACKUP_MODE}")
 
         # Path to the Input Pictures directory
         if INPUT_DIR is None:
@@ -220,6 +273,8 @@ Are you sure you want to continue with current directory [Y/n]?")
             log_message(MESSAGE_INFO, f"Creating JSON files from {png_file_count} PNG files")
             if RENAME_MODE is True:
                 log_message(MESSAGE_INFO, "Also renaming PNG files using modified date")
+                if NO_BACKUP_MODE is True:
+                    log_message(MESSAGE_INFO, "Original files will not be backed up (--no-backup)")
 
             json_create_count = 0
             # Iterate through all files in the directory
@@ -271,31 +326,9 @@ Are you sure you want to continue with current directory [Y/n]?")
                                 sys.exit(ERR_RENAME_DUPLICATE)  # Use a non-zero exit code to indicate an error
                             else:
 
-                                # delete existing backup
-                                # create the backup directory if necessary
-                                backup_directory_path = os.path.join(input_directory_path, DEFAULT_BACKUP_DIR)
-                                try:
-                                    os.mkdir(backup_directory_path)
-                                except OSError:
-                                    if OSError.errno == errno.EEXIST:
-                                        raise
-                                    else:
-                                        log_message(MESSAGE_DEBUG, \
-f"backup file {backup_directory_path} exists (not an error)")
-
-                                try:
-                                    os.remove(os.path.join(backup_directory_path, filename))
-                                    log_message(MESSAGE_DEBUG, \
-f"existing backup file {os.path.join(backup_directory_path, filename)} successfully deleted")
-                                except OSError:
-                                    log_message(MESSAGE_DEBUG, \
-f"backup file {os.path.join(backup_directory_path, filename)} \
-not found (not an error)")
-                                # save the backup
-                                shutil.copy(os.path.join(input_directory_path, filename), \
-os.path.join(backup_directory_path, filename))
-                                log_message(MESSAGE_DEBUG, \
-f"backup file {os.path.join(input_directory_path, filename)} created")
+                                # save a copy of the original file in the backup directory unless --no-backup was used
+                                if NO_BACKUP_MODE is False:
+                                    backup_file(input_directory_path, filename)
 
                                 # rename PNG file
                                 os.rename(os.path.join(input_directory_path, filename), \
@@ -309,19 +342,20 @@ f"File {os.path.join(input_directory_path, new_filename)} \
 does not have a date-based EXIF Tag to use - Not renaming")
 
                     # Extract the parameters from the text
+                    # The SourceFile tag is always stored so that the original file name is available after a rename
+                    extracted_parameters = {"SourceFile": source_file}
                     if parameters is not None:
-                        extracted_parameters = sd_extract_parameters(parameters)
+                        extracted_parameters.update(sd_extract_parameters(parameters))
                         log_message(MESSAGE_DEBUG, "The extracted parameters are:")
                         log_message(MESSAGE_DEBUG, f"{extracted_parameters}")
                     else:
                         log_message(MESSAGE_DEBUG, \
 f"file {filename} does not have a Parameters EXIF Tag \
 - Using default values")
-                        extracted_parameters = 'None'
 
                     # TODO - check if output_directory_path exists
 
-                    # Write Parameters to a text file with the same filename but with .txt extension
+                    # Write Parameters to a JSON file with the same filename but with .json extension
                     output_json_filename = os.path.splitext(new_filename)[0] + ".json"
                     with open(os.path.join(output_directory_path, output_json_filename), \
 "w", -1, 'utf-8') as json_file:
@@ -362,18 +396,8 @@ for conversion")
                     json_file = os.path.join(output_directory_path, f"{png_filename}.json")
                     if os.path.exists(json_file):
                         with open(json_file, 'r', -1, 'utf-8') as f:
-                            text_to_draw =''
                             json_data = json.load(f)
-                            if json_data != 'None':
-                                text_to_draw = f"{png_filename} | Steps {json_data['Steps']} | \
-CFG {json_data['CFG scale']} | Seed {json_data['Model']} | \
-Sampler {json_data['Sampler']} | Seed {json_data['Seed']}"
-
-# TODO - cope with missing JSON data
-# Denoise {json_data['Denoising strength']} |"
-
-                            else:
-                                text_to_draw = ""
+                        text_to_draw = get_annotation_text(json_data, png_filename)
 
                         log_message(MESSAGE_DEBUG, f"annotating file with {text_to_draw}")
                         _height, width, _channels = image.shape
@@ -440,20 +464,31 @@ f"deleting {os.path.join(output_directory_path, output_movie_file)}")
         # However the last frame is saved to the file as evidenced by, for example,
         # ffmpeg -r <framerate> -i file.mkv -r 1 mkv%03d.png
 
+        # The JPEG files are written to the standard input of ffmpeg rather than being piped
+        # through the Windows 'type' command, which lists every input file on the console.
+        # The files are read in sorted (frame) order.
+        jpeg_files = sorted(glob.glob(os.path.join(output_directory_path, "*." + DEFAULT_JPEG_EXTENSION)))
+        ffmpeg_cmd = [FFMPEG_CMD, "-loglevel", log_level, "-an", "-f", "image2pipe"]
         if FRAMERATE_VAL is not None:
             log_message(MESSAGE_WARN, "Last frame of movie file may not be vieweable \
 for non-default frame rates")
-            ffmpeg_cmd_line = f'type {os.path.join(output_directory_path, "*." + DEFAULT_JPEG_EXTENSION)} | \
-{FFMPEG_CMD} -loglevel {log_level} -framerate {FRAMERATE_VAL}  \
--an -f image2pipe -i - {os.path.join(output_directory_path, output_movie_file)}'
-        else:
-            ffmpeg_cmd_line = f'type {os.path.join(output_directory_path, "*." + DEFAULT_JPEG_EXTENSION)} | \
-{FFMPEG_CMD} -loglevel {log_level} -an -f image2pipe -i - \
-{os.path.join(output_directory_path, output_movie_file)}'
-        log_message(MESSAGE_INFO, f"About to run '{ffmpeg_cmd_line}'")
+            ffmpeg_cmd += ["-framerate", str(FRAMERATE_VAL)]
+        ffmpeg_cmd += ["-i", "-", os.path.join(output_directory_path, output_movie_file)]
+
+        log_message(MESSAGE_INFO, f"About to run '{' '.join(ffmpeg_cmd)}' with {len(jpeg_files)} JPEG files")
         try:
-            _completed_process = subprocess.run \
-(ffmpeg_cmd_line, shell=True, capture_output=False, check=True)
+            with subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE) as ffmpeg_process:
+                try:
+                    for jpeg_file in jpeg_files:
+                        with open(jpeg_file, "rb") as jpeg_stream:
+                            shutil.copyfileobj(jpeg_stream, ffmpeg_process.stdin)
+                    ffmpeg_process.stdin.close()
+                except OSError:
+                    # ffmpeg exited before reading all the frames; its exit status is reported below
+                    pass
+                ffmpeg_returncode = ffmpeg_process.wait()
+            if ffmpeg_returncode != 0:
+                raise subprocess.CalledProcessError(ffmpeg_returncode, ffmpeg_cmd)
             log_message(MESSAGE_INFO, f"Output file {output_movie_file} successfully created")
         except subprocess.CalledProcessError as e:
             log_message(MESSAGE_WARN, f"ffmpeg returned a non-zero exit status: {e.returncode} \
@@ -481,6 +516,7 @@ if __name__ == '__main__':
     parser.add_argument('--input_dir', type=str, help='Directory to convert [Current Directory]')
     parser.add_argument('--output_dir', type=str, help='Directory to convert [Input Directory]')
     parser.add_argument('--rename', action='store_true', help='Rename files based upon EXIF tag')
+    parser.add_argument('--no-backup', action='store_true', help='Do not copy files to the bak subdirectory before renaming')
     parser.add_argument('--skipjson', action='store_true', help='Skip JSON file creation')
     parser.add_argument('--keepjson', action='store_true', help='Do not remove json files after use')
     parser.add_argument('--annotate', action='store_true', help='Annotate top of JPEG files with key parameters')
@@ -503,5 +539,6 @@ if __name__ == '__main__':
     FRAMERATE_VAL = args.framerate
     OVERWRITE_MOVIE_MODE = args.overwritemovie
     SKIPMOVIE_MODE = args.skipmovie
+    NO_BACKUP_MODE = args.no_backup
 
     main()
