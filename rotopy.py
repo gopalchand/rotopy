@@ -464,20 +464,31 @@ f"deleting {os.path.join(output_directory_path, output_movie_file)}")
         # However the last frame is saved to the file as evidenced by, for example,
         # ffmpeg -r <framerate> -i file.mkv -r 1 mkv%03d.png
 
+        # The JPEG files are written to the standard input of ffmpeg rather than being piped
+        # through the Windows 'type' command, which lists every input file on the console.
+        # The files are read in sorted (frame) order.
+        jpeg_files = sorted(glob.glob(os.path.join(output_directory_path, "*." + DEFAULT_JPEG_EXTENSION)))
+        ffmpeg_cmd = [FFMPEG_CMD, "-loglevel", log_level, "-an", "-f", "image2pipe"]
         if FRAMERATE_VAL is not None:
             log_message(MESSAGE_WARN, "Last frame of movie file may not be vieweable \
 for non-default frame rates")
-            ffmpeg_cmd_line = f'type {os.path.join(output_directory_path, "*." + DEFAULT_JPEG_EXTENSION)} | \
-{FFMPEG_CMD} -loglevel {log_level} -framerate {FRAMERATE_VAL}  \
--an -f image2pipe -i - {os.path.join(output_directory_path, output_movie_file)}'
-        else:
-            ffmpeg_cmd_line = f'type {os.path.join(output_directory_path, "*." + DEFAULT_JPEG_EXTENSION)} | \
-{FFMPEG_CMD} -loglevel {log_level} -an -f image2pipe -i - \
-{os.path.join(output_directory_path, output_movie_file)}'
-        log_message(MESSAGE_INFO, f"About to run '{ffmpeg_cmd_line}'")
+            ffmpeg_cmd += ["-framerate", str(FRAMERATE_VAL)]
+        ffmpeg_cmd += ["-i", "-", os.path.join(output_directory_path, output_movie_file)]
+
+        log_message(MESSAGE_INFO, f"About to run '{' '.join(ffmpeg_cmd)}' with {len(jpeg_files)} JPEG files")
         try:
-            _completed_process = subprocess.run \
-(ffmpeg_cmd_line, shell=True, capture_output=False, check=True)
+            with subprocess.Popen(ffmpeg_cmd, stdin=subprocess.PIPE) as ffmpeg_process:
+                try:
+                    for jpeg_file in jpeg_files:
+                        with open(jpeg_file, "rb") as jpeg_stream:
+                            shutil.copyfileobj(jpeg_stream, ffmpeg_process.stdin)
+                    ffmpeg_process.stdin.close()
+                except OSError:
+                    # ffmpeg exited before reading all the frames; its exit status is reported below
+                    pass
+                ffmpeg_returncode = ffmpeg_process.wait()
+            if ffmpeg_returncode != 0:
+                raise subprocess.CalledProcessError(ffmpeg_returncode, ffmpeg_cmd)
             log_message(MESSAGE_INFO, f"Output file {output_movie_file} successfully created")
         except subprocess.CalledProcessError as e:
             log_message(MESSAGE_WARN, f"ffmpeg returned a non-zero exit status: {e.returncode} \
