@@ -8,10 +8,16 @@ Run from the repository root with either:
 
 import contextlib
 import io
+import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
+import cv2
+import numpy
 
 # Make the repository root importable regardless of the caller's working directory
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -117,6 +123,86 @@ class BackupFileTests(unittest.TestCase):
         self.assertFalse(created)
         self.assertEqual(self.read(self.input_dir, "bak", "a.png"), "original")
         self.assertEqual(self.read(self.input_dir, "a.png"), "changed later")
+
+
+class GetAnnotationTextTests(unittest.TestCase):
+    """Tests for get_annotation_text()."""
+
+    PARAMS = {"Steps": "20", "Sampler": "Euler a", "CFG scale": "7", "Seed": "123",
+              "Model": "dreamshaper", "Denoising strength": "0.5"}
+
+    def test_uses_source_file_instead_of_renamed_png_filename(self):
+        json_data = dict(self.PARAMS, SourceFile=os.path.join("input", "00001-111.png"))
+        text = rotopy.get_annotation_text(json_data, "231228100000")
+        self.assertTrue(text.startswith(os.path.join("input", "00001-111.png") + " | Steps 20 | CFG 7 |"))
+        self.assertIn("Sampler Euler a | Seed 123", text)
+        self.assertNotIn("231228100000", text)
+
+    def test_falls_back_to_png_filename_for_older_json_files(self):
+        text = rotopy.get_annotation_text(self.PARAMS, "231228100000")
+        self.assertTrue(text.startswith("231228100000 | Steps 20"))
+
+    def test_empty_text_without_parameters(self):
+        self.assertEqual(rotopy.get_annotation_text({"SourceFile": "a.png"}, "a"), "")
+        # JSON files written before the SourceFile change contained the string 'None'
+        self.assertEqual(rotopy.get_annotation_text("None", "a"), "")
+
+
+class MainPipelineTests(unittest.TestCase):
+    """End-to-end run of main() on real PNG files (exiftool is replaced by a stub)."""
+
+    PARAMS = "Steps: 20, Sampler: Euler a, CFG scale: 7, Seed: 123, Model: dreamshaper"
+
+    def setUp(self):
+        if os.name != "nt" or shutil.which("ffmpeg.exe") is None:
+            self.skipTest("full pipeline test needs Windows (cmd 'type') and ffmpeg on PATH")
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.input_dir = self.temp_dir.name
+        self.output_dir = os.path.join(self.input_dir, "out")
+        os.mkdir(self.output_dir)
+        # ffmpeg needs a reasonably sized JPEG stream to recognise the piped images
+        rng = numpy.random.default_rng(1)
+        image = rng.integers(0, 256, (256, 256, 3), dtype=numpy.uint8)
+        for name in ("00001-111.png", "00002-222.png"):
+            cv2.imwrite(os.path.join(self.input_dir, name), image)
+
+        # each file gets its own modify date so that --rename produces unique names
+        modify_dates = {"00001-111.png": "2023:12:28 10:00:00+00:00",
+                        "00002-222.png": "2023:12:28 10:01:00+00:00"}
+
+        def fake_exif_tags(file_path, _tags):
+            return {"SourceFile": file_path,
+                    "FileModifyDate": modify_dates[os.path.basename(file_path)],
+                    "Parameters": self.PARAMS}
+        patcher = mock.patch.object(rotopy, "get_png_exif_tags", side_effect=fake_exif_tags)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        # Save and restore the module level options that main() reads
+        options = {"INPUT_DIR": self.input_dir, "OUTPUT_DIR": self.output_dir, "RENAME_MODE": True,
+                   "ANNOTATE_MODE": True, "KEEPJSON_MODE": True, "MOVIE_FILE": "output.mkv",
+                   "FRAMERATE_VAL": 1, "OVERWRITE_MOVIE_MODE": True, "VERBOSE_MODE": False}
+        self._saved = {name: getattr(rotopy, name) for name in options}
+        self.addCleanup(lambda: [setattr(rotopy, n, v) for n, v in self._saved.items()])
+        for name, value in options.items():
+            setattr(rotopy, name, value)
+
+    def test_json_stores_source_file_and_pipeline_completes(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            rotopy.main()
+
+        renamed_stem = "231228100000"  # 2023-12-28 10:00:00 formatted with %y%m%d%H%M%S
+        with open(os.path.join(self.output_dir, renamed_stem + ".json"), encoding="utf-8") as f:
+            json_data = json.load(f)
+        # the JSON file keeps the name of the original PNG even though the file was renamed
+        self.assertEqual(json_data["SourceFile"], os.path.join(self.input_dir, "00001-111.png"))
+        self.assertEqual(json_data["Steps"], "20")
+        for expected in (renamed_stem + ".jpg", "231228100100.jpg", "output.mkv"):
+            self.assertTrue(os.path.exists(os.path.join(self.output_dir, expected)), expected)
+        # the originals were backed up before being renamed
+        for original in ("00001-111.png", "00002-222.png"):
+            self.assertTrue(os.path.exists(os.path.join(self.input_dir, "bak", original)), original)
 
 
 if __name__ == '__main__':

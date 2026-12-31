@@ -157,6 +157,24 @@ def sd_extract_parameters(sd_parameters_text):
                 sd_extracted_parameters[sd_json_key] = sd_value
     return sd_extracted_parameters
 
+def get_annotation_text(json_data, png_filename):
+    """
+    get_annotation_text(json_data, png_filename)
+    Return the text to draw at the top of a JPEG image from the JSON data read for the PNG file.
+    The SourceFile tag (the name of the original PNG file before it was renamed) is used when it
+    is stored in the JSON data; png_filename is used for JSON files created before the tag was stored.
+    Return an empty string if the JSON data has no Stable Diffusion parameters.
+    """
+    if not isinstance(json_data, dict) or 'Steps' not in json_data:
+        return ""
+    source_file = json_data.get('SourceFile', png_filename)
+    return f"{source_file} | Steps {json_data['Steps']} | \
+CFG {json_data['CFG scale']} | Seed {json_data['Model']} | \
+Sampler {json_data['Sampler']} | Seed {json_data['Seed']}"
+
+# TODO - cope with missing JSON data
+# Denoise {json_data['Denoising strength']} |"
+
 def pb_show(pb_count, pb_total, pb_suffix):
     """
     pb_show(pb_count, pb_total, pb_suffix):
@@ -324,19 +342,20 @@ f"File {os.path.join(input_directory_path, new_filename)} \
 does not have a date-based EXIF Tag to use - Not renaming")
 
                     # Extract the parameters from the text
+                    # The SourceFile tag is always stored so that the original file name is available after a rename
+                    extracted_parameters = {"SourceFile": source_file}
                     if parameters is not None:
-                        extracted_parameters = sd_extract_parameters(parameters)
+                        extracted_parameters.update(sd_extract_parameters(parameters))
                         log_message(MESSAGE_DEBUG, "The extracted parameters are:")
                         log_message(MESSAGE_DEBUG, f"{extracted_parameters}")
                     else:
                         log_message(MESSAGE_DEBUG, \
 f"file {filename} does not have a Parameters EXIF Tag \
 - Using default values")
-                        extracted_parameters = 'None'
 
                     # TODO - check if output_directory_path exists
 
-                    # Write Parameters to a text file with the same filename but with .txt extension
+                    # Write Parameters to a JSON file with the same filename but with .json extension
                     output_json_filename = os.path.splitext(new_filename)[0] + ".json"
                     with open(os.path.join(output_directory_path, output_json_filename), \
 "w", -1, 'utf-8') as json_file:
@@ -377,18 +396,8 @@ for conversion")
                     json_file = os.path.join(output_directory_path, f"{png_filename}.json")
                     if os.path.exists(json_file):
                         with open(json_file, 'r', -1, 'utf-8') as f:
-                            text_to_draw =''
                             json_data = json.load(f)
-                            if json_data != 'None':
-                                text_to_draw = f"{png_filename} | Steps {json_data['Steps']} | \
-CFG {json_data['CFG scale']} | Seed {json_data['Model']} | \
-Sampler {json_data['Sampler']} | Seed {json_data['Seed']}"
-
-# TODO - cope with missing JSON data
-# Denoise {json_data['Denoising strength']} |"
-
-                            else:
-                                text_to_draw = ""
+                        text_to_draw = get_annotation_text(json_data, png_filename)
 
                         log_message(MESSAGE_DEBUG, f"annotating file with {text_to_draw}")
                         _height, width, _channels = image.shape
